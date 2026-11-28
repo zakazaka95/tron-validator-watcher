@@ -3,6 +3,7 @@ package tron
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -73,7 +74,7 @@ func TestGetFirstBlock(t *testing.T) {
 				BlockHeader: BlockHeader{
 					RawData: BlockHeaderRawData{
 						Number:    1300,
-						Timestamp: 1740664800000,
+						Timestamp: 1740657597000,
 					},
 				},
 			},
@@ -131,6 +132,50 @@ func TestGetFirstBlock(t *testing.T) {
 				require.Equal(t, c.expectedBlock.BlockHeader.RawData.Number, block.BlockHeader.RawData.Number)
 				require.Equal(t, c.expectedBlock.BlockHeader.RawData.Timestamp, block.BlockHeader.RawData.Timestamp)
 			}
+		})
+	}
+}
+
+func TestGetFirstBlockWithSkippedRoundStartSlots(t *testing.T) {
+	t.Parallel()
+
+	const roundStart = int64(2 * RoundDuration * 1000)
+	const firstBlockNumber = int64(1000)
+	const latestBlockNumber = firstBlockNumber + 3
+
+	for _, skippedSlots := range []int64{0, 1, MaintenanceSkipSlots, 5} {
+		t.Run(fmt.Sprintf("Skipped_%d_Slots", skippedSlots), func(t *testing.T) {
+			t.Parallel()
+
+			mux := http.NewServeMux()
+			mux.HandleFunc(APIGetBlockByNumEndpoint, func(w http.ResponseWriter, r *http.Request) {
+				var request struct {
+					Number int64 `json:"num"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+
+				timestamp := roundStart + (request.Number-firstBlockNumber)*BlockTime*1000
+				if request.Number >= firstBlockNumber {
+					timestamp += skippedSlots * BlockTime * 1000
+				}
+				block := Block{BlockHeader: BlockHeader{RawData: BlockHeaderRawData{
+					Number: request.Number, Timestamp: timestamp,
+				}}}
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(block); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+				}
+			})
+
+			client := setup(t, mux)
+			latestTimestamp := roundStart + (latestBlockNumber-firstBlockNumber+skippedSlots)*BlockTime*1000
+			block, err := GetFirstBlockNum(context.Background(), client, latestBlockNumber, latestTimestamp)
+			require.NoError(t, err)
+			require.Equal(t, firstBlockNumber, block.BlockHeader.RawData.Number)
+			require.Equal(t, roundStart+skippedSlots*BlockTime*1000, block.BlockHeader.RawData.Timestamp)
 		})
 	}
 }

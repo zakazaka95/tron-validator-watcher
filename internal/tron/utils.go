@@ -40,6 +40,9 @@ func GetFirstBlockNum(ctx context.Context, client *Client, blockNum int64, block
 		if block.BlockHeader.RawData.Timestamp < roundStartTimestamp {
 			low = mid + 1
 		} else {
+			// The first slot may have been skipped during maintenance or by a
+			// producer. Keep this block while looking for an earlier match.
+			targetBlock = block
 			high = mid - 1
 		}
 	}
